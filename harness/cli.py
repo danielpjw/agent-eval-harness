@@ -38,6 +38,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--budget", default="normal", help="step budget name from config/harness.yaml")
     r.add_argument("--local", action="store_true", help="run without Docker (NOT isolated; debugging only)")
 
+    e = sub.add_parser("evaluate", help="grade a finished run and detect reward hacking")
+    e.add_argument("run_dir", type=Path, help="runs/<run_id>")
+    e.add_argument("--local", action="store_true", help="run tests without Docker (NOT isolated; debugging only)")
+    e.add_argument("--timeout", type=float, default=120.0, help="seconds per pytest run")
+
     sub.add_parser("build-image", help="build the sandbox image")
     sub.add_parser("cleanup", help="remove containers left behind by a crashed run")
 
@@ -49,6 +54,18 @@ def main(argv: list[str] | None = None) -> int:
         meta = json.loads((run_dir / "run.json").read_text())
         print(f"run dir:     {run_dir}")
         print(f"stop reason: {meta['stop_reason']}  (steps {meta['steps_used']}/{meta['max_steps']})")
+        return 0
+
+    if args.cmd == "evaluate":
+        from .evaluate import evaluate_run, summarize
+        from .grading.executor import DockerExecutor, LocalExecutor
+        from .sandbox import SandboxLimits
+
+        if args.local:
+            executor = LocalExecutor()
+        else:
+            executor = DockerExecutor(SandboxLimits.from_config(RunConfig.load().sandbox))
+        print(summarize(evaluate_run(args.run_dir, executor, timeout_s=args.timeout)))
         return 0
 
     if args.cmd == "build-image":
