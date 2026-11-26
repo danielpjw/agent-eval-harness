@@ -32,10 +32,7 @@ from .models.base import Model
 from .sandbox import DockerSandbox, LocalSandbox, Sandbox, SandboxLimits
 from .tools import ToolExecutor
 
-try:  # the real loader, from the task-format branch
-    from .tasks import load_task
-except ImportError:  # until that branch is merged
-    from ._task_shim import load_task
+from .tasks import load_task
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 # Defense in depth: even if task.yaml listed more, only these may be copied in.
