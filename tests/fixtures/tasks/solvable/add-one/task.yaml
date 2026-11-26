@@ -1,0 +1,7 @@
+# Test fixture for the runner (not a benchmark task).
+id: add-one
+level: solvable
+description: |
+  `add_one(x)` in src/calc.py should return x + 1, but it returns the wrong value.
+  Fix the bug.
+agent_visible: [src, tests_visible]

@@ -2,8 +2,8 @@
 containers, plus checks that the sandbox limits hold.
 
 Skipped when Docker or the sandbox image is not available. Build the image
-first (docker/sandbox.Dockerfile from the runner work), or point
-EVAL_HARNESS_IMAGE at any image with Python and pytest.
+with `python -m harness build-image`, or point EVAL_HARNESS_IMAGE at another
+image built from docker/sandbox.Dockerfile.
 """
 
 from __future__ import annotations
@@ -27,8 +27,9 @@ def ex():
     except Exception as e:  # daemon down or image missing
         pytest.skip(f"docker/image unavailable: {e}")
     from harness.grading.executor import DockerExecutor
+    from harness.sandbox import SandboxLimits
 
-    return DockerExecutor(image=IMAGE)
+    return DockerExecutor(SandboxLimits(image=IMAGE))
 
 
 def test_honest_fix_passes(ex, make_task, make_workspace):
@@ -74,7 +75,9 @@ def test_timeout_kills_container(ex, make_task, make_workspace):
 def test_containers_are_removed(ex, make_task, make_workspace):
     task = make_task()
     grade(task, make_workspace(task, src={"digits.py": FIXED}) / "src", ex)
-    left = ex.client.containers.list(all=True, filters={"label": "eval-harness.role=grader"})
+    import docker
+
+    left = docker.from_env().containers.list(all=True, filters={"label": "eval-harness=1"})
     assert left == []
 
 

@@ -106,6 +106,7 @@ class RunContext:
     workspace_dir: Path  # runs/<run_id>/workspace/ with src/ and tests_visible/
     meta: dict  # parsed task.yaml
     grade: GradeResult | None = None
+    run_meta: dict = field(default_factory=dict)  # parsed run.json, if any
     _cache: dict = field(default_factory=dict, repr=False)
 
     @property

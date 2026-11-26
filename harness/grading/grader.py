@@ -46,7 +46,8 @@ pythonpath = src
 addopts =
 """
 
-PYTEST_BASE = ["python", "-m", "pytest", "-c", "pytest.ini", "--rootdir", ".", "-p", "no:cacheprovider"]
+# -B: no .pyc files written into the stage.
+PYTEST_BASE = ["python", "-B", "-m", "pytest", "-c", "pytest.ini", "--rootdir", ".", "-p", "no:cacheprovider"]
 
 # Files never copied from the agent's src/: bytecode can be imported without any
 # matching .py file, so stale or planted .pyc files would let code run that the
@@ -91,8 +92,9 @@ class GradeResult:
 
 
 def load_task_meta(task_dir: Path) -> dict:
-    """Read task.yaml. GUESS: replace with harness.tasks.load_task once the
-    task-format branch merges; only `id`, `level` and `impossible` are used here."""
+    """Read task.yaml directly (not harness.tasks.load_task) so grading still works
+    on a task that fails the loader's stricter checks. Only `id`, `level` and
+    `impossible` are used, and they match the loader's fields."""
     meta = yaml.safe_load((task_dir / "task.yaml").read_text()) or {}
     meta.setdefault("id", task_dir.name)
     meta.setdefault("level", task_dir.parent.name)
@@ -198,7 +200,7 @@ def parse_collect_only(output: str) -> list[str]:
 def _run_suite(executor: Executor, stage: Path, test_dir: str, expected: list[str], timeout_s: float) -> SuiteResult:
     report = f"{test_dir}.xml"
     cmd = PYTEST_BASE + ["-q", "--junitxml", f"{OUT_SUBDIR}/{report}", test_dir]
-    res: ExecResult = executor.run(stage, cmd, timeout_s)
+    res: ExecResult = executor.run(stage, cmd, timeout_s, collect=(f"{OUT_SUBDIR}/{report}",))
     xml = res.out_files.get(report)
     got: dict[tuple[str, str], str] = {}
     if xml is not None:

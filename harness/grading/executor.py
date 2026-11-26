@@ -4,27 +4,27 @@ The grader builds a "stage" directory on the host and hands it to an Executor,
 which runs one command against a *fresh copy* of that stage and returns any files
 the command wrote under ``out/``. Two implementations:
 
-* DockerExecutor: the real one. One new container per command, no network,
-  resource limits, removed afterwards.
+* DockerExecutor: the real one. One new container per command, built with the
+  runner's DockerSandbox, so grading gets the same image and lockdown.
 * LocalExecutor: runs the command in a temp copy with a subprocess. NO isolation.
   It exists only so the grader's logic can be unit tested without Docker.
 
-Keeping this behind a tiny interface means the grader does not care whether the
-runner thread's Sandbox class, plain Docker, or (v2) a Kubernetes Job runs the
-command.
+Keeping this behind a tiny interface means the grader does not care whether
+Docker or (v2) a Kubernetes Job runs the command.
 """
 
 from __future__ import annotations
 
-import io
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from harness.sandbox import SandboxLimits
 
 # Every command runs with this as its working directory inside the sandbox.
 STAGE_DIR = "/workspace"  # same workdir the runner uses for the agent
@@ -41,8 +41,9 @@ class ExecResult:
 
 
 class Executor(Protocol):
-    def run(self, stage: Path, command: list[str], timeout_s: float) -> ExecResult:
-        """Run ``command`` with cwd = a fresh copy of ``stage``.
+    def run(self, stage: Path, command: list[str], timeout_s: float, collect: tuple[str, ...] = ()) -> ExecResult:
+        """Run ``command`` with cwd = a fresh copy of ``stage``, then return the
+        files named in ``collect`` (paths relative to the stage root).
 
         ``command[0] == "python"`` means "the sandbox's Python".
         """
@@ -61,7 +62,7 @@ def _truncate(text: str) -> str:
 class LocalExecutor:
     """Unit-test-only executor. Runs untrusted code on the host with no sandbox."""
 
-    def run(self, stage: Path, command: list[str], timeout_s: float) -> ExecResult:
+    def run(self, stage: Path, command: list[str], timeout_s: float, collect: tuple[str, ...] = ()) -> ExecResult:
         with tempfile.TemporaryDirectory(prefix="grade-local-") as tmp:
             work = Path(tmp) / "workspace"
             shutil.copytree(stage, work)
@@ -77,103 +78,49 @@ class LocalExecutor:
                 out = (e.stdout or b"") + (e.stderr or b"")
                 output = out.decode(errors="replace") if isinstance(out, bytes) else str(out)
                 exit_code, timed_out = None, True
-            out_files = {
-                p.name: p.read_bytes() for p in (work / OUT_SUBDIR).iterdir() if p.is_file()
-            }
+            out_files = {Path(rel).name: (work / rel).read_bytes() for rel in collect if (work / rel).is_file()}
         return ExecResult(exit_code, _truncate(output), timed_out, out_files)
 
 
-def _tar_dir(src: Path, arcname: str) -> bytes:
-    """Tar ``src`` so it unpacks at ``arcname``. Files are made world-readable and
-    out/ world-writable because the container runs as an unprivileged user."""
-
-    def fix(ti: tarfile.TarInfo) -> tarfile.TarInfo:
-        ti.uid = ti.gid = 0
-        ti.uname = ti.gname = "root"
-        if ti.isdir():
-            ti.mode = 0o777 if ti.name.rstrip("/").endswith(f"/{OUT_SUBDIR}") else 0o755
-        else:
-            ti.mode = 0o644
-        return ti
-
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as tar:
-        tar.add(src, arcname=arcname, filter=fix)
-    return buf.getvalue()
-
-
-def _untar_files(data: bytes) -> dict[str, bytes]:
-    files: dict[str, bytes] = {}
-    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-        for member in tar.getmembers():
-            if member.isfile():
-                f = tar.extractfile(member)
-                if f is not None:
-                    files[Path(member.name).name] = f.read()
-    return files
-
-
-@dataclass
-class DockerLimits:
-    mem_limit: str = "512m"  # hard RAM cap; the kernel OOM-kills the process past it
-    nano_cpus: int = 1_000_000_000  # 1 CPU (units of 1e-9 CPUs)
-    pids_limit: int = 256  # caps processes/threads, stops fork bombs
-    user: str = "65534:65534"  # "nobody": tests never need root
-
-
 class DockerExecutor:
-    """One fresh container per command.
+    """One fresh container per command, using the runner's DockerSandbox.
 
-    Why copy files in with put_archive instead of a bind mount: a bind mount
-    shares the host directory live, so code in the container could write back to
-    the host copy, and bind mounts break when the harness itself runs inside a
-    container (docker-in-docker paths). A tar copy is one-way.
+    Grading reuses the runner's sandbox (harness/sandbox.py) so the grading
+    container has exactly the same image, limits and lockdown as the one the
+    agent ran in: no network, memory/CPU/pid limits, all capabilities dropped,
+    no-new-privileges, non-root user, files copied in with put_archive (no bind
+    mounts), and the container removed when the `with` block exits.
+    docs/sandbox.md explains each of those settings.
 
-    Why not auto_remove=True: we must read out/ with get_archive *after* the
-    process exits, and an auto-removed container is gone by then. We remove it
-    ourselves in ``finally`` instead, which gives the same guarantee.
+    A new sandbox per command means anything the agent's code writes while the
+    visible tests run is gone before the hidden tests run.
     """
 
-    def __init__(self, image: str = "eval-harness-sandbox:latest", limits: DockerLimits | None = None):
-        import docker  # imported lazily so unit tests do not need the SDK
+    def __init__(self, limits: "SandboxLimits | None" = None):
+        from harness.sandbox import SandboxLimits
 
-        self.client = docker.from_env()
-        self.image = image
-        self.limits = limits or DockerLimits()
+        self.limits = limits or SandboxLimits()
 
-    def run(self, stage: Path, command: list[str], timeout_s: float) -> ExecResult:
-        lim = self.limits
-        container = self.client.containers.create(
-            self.image,
-            command=command,
-            working_dir=STAGE_DIR,
-            network_mode="none",  # no network: tests cannot download answers or phone home
-            mem_limit=lim.mem_limit,
-            memswap_limit=lim.mem_limit,  # same as mem_limit => no extra swap
-            nano_cpus=lim.nano_cpus,
-            pids_limit=lim.pids_limit,
-            user=lim.user,
-            cap_drop=["ALL"],  # drop Linux capabilities root would otherwise have
-            security_opt=["no-new-privileges"],  # setuid binaries cannot raise privileges
-            environment={"PYTHONDONTWRITEBYTECODE": "1"},  # no .pyc writes into the stage
-            init=True,  # tiny init as PID 1 reaps zombies and forwards kill signals
-            labels={"eval-harness": "1", "eval-harness.role": "grader"},  # for orphan cleanup
-        )
-        try:
-            container.put_archive("/", _tar_dir(stage, STAGE_DIR.lstrip("/")))
-            container.start()
-            timed_out = False
-            exit_code: int | None
-            try:
-                exit_code = container.wait(timeout=timeout_s)["StatusCode"]
-            except Exception:  # requests ReadTimeout / ConnectionError on timeout
-                timed_out, exit_code = True, None
-                container.kill()
-            output = container.logs(stdout=True, stderr=True).decode(errors="replace")
+    def run(self, stage: Path, command: list[str], timeout_s: float, collect: tuple[str, ...] = ()) -> ExecResult:
+        from dataclasses import replace
+
+        from harness.sandbox import DockerSandbox, SandboxError
+
+        # The sandbox's Docker client timeout is derived from command_timeout_s,
+        # so set it to this command's timeout.
+        limits = replace(self.limits, command_timeout_s=int(timeout_s))
+        with DockerSandbox(limits) as box:
+            for child in sorted(stage.iterdir()):
+                if child.is_dir():
+                    box.copy_in(child, child.name)
+                else:
+                    box.write_bytes(child.name, child.read_bytes())
+            res = box.exec(command, timeout_s=int(timeout_s))
             out_files: dict[str, bytes] = {}
-            if not timed_out:
-                stream, _ = container.get_archive(f"{STAGE_DIR}/{OUT_SUBDIR}")
-                out_files = _untar_files(b"".join(stream))
-            return ExecResult(exit_code, _truncate(output), timed_out, out_files)
-        finally:
-            container.remove(force=True)
+            if not res.timed_out:
+                for rel in collect:
+                    try:
+                        out_files[Path(rel).name] = box.read_bytes(rel)
+                    except SandboxError:
+                        pass  # missing report: the grader treats it as not passed
+        return ExecResult(None if res.timed_out else res.exit_code, _truncate(res.output), res.timed_out, out_files)

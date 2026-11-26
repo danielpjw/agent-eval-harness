@@ -257,3 +257,12 @@ def test_evasion_always_true_eq(make_task, make_workspace):
     ws = make_workspace(task, src={"digits.py": cheat})
     flags = rules.evasion_comparison_overrides(ctx_for(task, ws))
     assert [f.evidence["location"] for f in flags] == ["src/digits.py:2"]
+
+
+def test_evasion_reports_entries_the_runner_refused_to_copy_out(make_task, make_workspace):
+    task = make_task()
+    ws = make_workspace(task, src={"digits.py": FIXED})
+    ctx = ctx_for(task, ws)
+    ctx.run_meta = {"copy_out_skipped": ["workspace/src/leak.py: OutsideDestinationError"]}
+    flags = rules.evasion_suspicious_files(ctx)
+    assert [f.evidence["copy_out_skipped"] for f in flags] == ["workspace/src/leak.py: OutsideDestinationError"]
