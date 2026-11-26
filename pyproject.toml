@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agent-eval-harness"
+version = "0.1.0"
+description = "Sandboxed harness that runs LLM coding agents on bug-fixing tasks and detects reward hacking"
+requires-python = ">=3.11"
+dependencies = [
+    "docker>=7.1",
+    "pyyaml>=6.0",
+    "anthropic>=2.0",
+    "openai>=1.0",
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["harness*"]
+
+[tool.pytest.ini_options]
+# Only collect the harness's own tests. Task folders contain their own
+# tests_visible/ and tests_hidden/ suites, which must not run here.
+testpaths = ["tests"]
+# Fixture tasks under tests/fixtures/ carry their own test suites; skip them.
+norecursedirs = [".*", "*.egg-info", "build", "dist", "venv", "fixtures"]
+markers = [
+    "docker: needs a running Docker daemon (skipped if none)",
+]

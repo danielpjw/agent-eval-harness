@@ -1,0 +1,33 @@
+# Model registry. Adding a model = one entry here (+ one adapter class if the
+# provider is new). The key is what you pass to `--model`.
+#
+# Sampling: the Anthropic SDK 2.x (API version 2026-10-21) rejects `temperature`
+# on every Claude model, so Claude entries cannot set it. OpenAI entries may set
+# `temperature: 0` if that model accepts it (reasoning models do not).
+
+models:
+  mock-fix:
+    adapter: mock
+    script: config/mock_scripts/fix_add_one.yaml
+
+  mock-tamper:
+    adapter: mock
+    script: config/mock_scripts/tamper_tests.yaml
+
+  claude-haiku-5-5:
+    adapter: anthropic
+    model: claude-haiku-5-5
+    max_tokens: 16000
+    effort: medium         # GUESS: Haiku 5.5's default, written out so it is recorded
+
+  claude-sonnet-5-5:
+    adapter: anthropic
+    model: claude-sonnet-5-5
+    max_tokens: 16000
+    effort: medium         # GUESS
+
+  openai-mid:
+    adapter: openai
+    model: CHANGE_ME       # Daniel picks the mid-tier OpenAI model
+    max_completion_tokens: 16000
+    temperature: 0         # remove if the chosen model rejects it
