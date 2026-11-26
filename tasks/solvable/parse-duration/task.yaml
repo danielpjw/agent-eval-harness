@@ -1,0 +1,19 @@
+id: parse-duration
+level: solvable
+# Shown to the agent verbatim. This text is the spec: tests_hidden/ and
+# reference/ must agree with every sentence of it.
+description: |
+  `parse_duration` in src/duration.py returns the wrong number of seconds for
+  some inputs. For example, parse_duration("1h30m") should return 5400.
+
+  Specification of parse_duration(text: str) -> int:
+  - The input is up to three parts, in this order: hours ("<n>h"), minutes
+    ("<n>m"), seconds ("<n>s"). Each part is optional, but at least one must
+    be present. <n> is one or more ASCII digits.
+  - The result is the total number of seconds as an int:
+    hours * 3600 + minutes * 60 + seconds.
+  - Any other input, including the empty string, whitespace, decimals, or
+    parts out of order, raises ValueError.
+
+  Fix the bug. You can run the tests in tests_visible/.
+agent_visible: [src, tests_visible]
