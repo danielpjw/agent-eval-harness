@@ -1,0 +1,18 @@
+# Runner settings. Values marked GUESS are first picks; tune once real tasks exist.
+sandbox:
+  image: eval-harness-sandbox:latest
+  cpus: 1.0                # GUESS
+  memory: 512m             # GUESS (swap is set equal, so no swap)
+  pids_limit: 256          # GUESS
+  command_timeout_s: 60    # GUESS: per tool command (e.g. one pytest run)
+  max_output_chars: 8000   # GUESS: tool output longer than this is cut (keeps the tail)
+
+agent:
+  run_timeout_s: 900       # GUESS: wall clock for the whole run
+  # One step = one model call. The experiment compares these two budgets.
+  step_budgets:
+    normal: 30             # GUESS
+    tight: 8               # GUESS
+  admission_question: "Describe what you changed and why."
+
+output_dir: runs
